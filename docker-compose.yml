@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  pea-engine:
+    build: .
+    container_name: pea_quant_engine
+    restart: "no"
+    environment:
+      - TZ=Europe/Paris
+      - ENV=production
+    volumes:
+      # Montages pour persister l'état du portefeuille et les fichiers de log
+      - ./data:/app/data
+      - ./logs:/app/logs
+    env_file:
+      - .env
