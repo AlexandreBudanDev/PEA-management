@@ -226,3 +226,7 @@ config/strategies.json
 # Données d'état et actions en cours
 data/*.json
 !data/.gitkeep
+
+# Logs d'exécution
+logs/*
+!logs/.gitkeep
