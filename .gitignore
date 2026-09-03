@@ -216,3 +216,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# Configuration locale réelle
+config/global.json
+config/etf.json
+config/strategies.json
+
+# Données d'état et actions en cours
+data/*.json
+!data/.gitkeep

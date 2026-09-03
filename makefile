@@ -1,9 +1,17 @@
-.PHONY: strategies run alerts
+.PHONY: strategies daily deposit reset
 
 strategies:
-	@echo "Lancement de l'optimisation des stratégies ETF..."
+	@echo "Calibration des stratégies quantitatives..."
 	python3 optimize_strategies.py
 
-alerts:
-	@echo "Exécution des alertes PEA..."
-	python3 pea_daily_alerts.py
+daily:
+	@echo "Exécution de l'analyse du soir et génération des ordres..."
+	python3 pea_daily_engine.py
+
+deposit:
+	@echo "Injection de l'apport mensuel et rééquilibrage automatique..."
+	python3 deposit.py
+
+reset:
+	@echo "Remise à zéro complète du portefeuille sur la base des configs..."
+	python3 reset_portfolio.py

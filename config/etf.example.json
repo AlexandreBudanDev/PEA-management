@@ -1,0 +1,31 @@
+{
+  "version": "1.0.0",
+  "description": "Exemple d'allocation cible et assignation des stratégies",
+  "last_updated": "2026-01-01",
+  "etfs": {
+    "ETF1.PA": {
+      "isin": "FR0000000001",
+      "name": "Sample Tactical European ETF (Acc)",
+      "category": "Satellite Tactique",
+      "target_weight": 0.20,
+      "strategy": "walk_forward_volume_switch",
+      "signal_proxy": "ETF1.PA"
+    },
+    "ETF2.PA": {
+      "isin": "FR0000000002",
+      "name": "Sample US Growth Index ETF (Acc)",
+      "category": "Core Croissance",
+      "target_weight": 0.30,
+      "strategy": "hybrid_ath_drawdown_volume_proxy",
+      "signal_proxy": "QQQ"
+    },
+    "ETF3.PA": {
+      "isin": "LU0000000003",
+      "name": "Sample Global World ETF (Acc)",
+      "category": "Core Monde",
+      "target_weight": 0.50,
+      "strategy": "buy_and_hold",
+      "signal_proxy": "ETF3.PA"
+    }
+  }
+}

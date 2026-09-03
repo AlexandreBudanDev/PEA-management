@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "description": "Exemple de configuration globale du compte d'investissement",
+  "last_updated": "2026-01-01",
+  "currency": "EUR",
+  "initial_total_capital": 10000.0,
+  "monthly_deposit": 200.0,
+  "risk_free_rate_annual": 0.02,
+  "broker": "GenericBroker",
+  "account_type": "PEA",
+  "allow_fractional_shares": false,
+  "slippage_fee_estimate_pct": 0.001
+}
