@@ -103,3 +103,63 @@ Consultez le fichier data/latest_actions.json pour identifier les ordres à pass
 ```Bash
 make deposit
 ```
+
+---
+
+## 🐳 Déploiement & Automatisation via Docker
+
+Le projet intègre une image Docker automatisée avec un planificateur `cron` interne. Les tâches planifiées sont préconfigurées pour s'exécuter sur le fuseau horaire de Paris (`Europe/Paris`) :
+* **Tous les soirs à 00h00** : exécution automatique de `make daily`
+* **Tous les 1ers du mois à 00h00** : exécution automatique de `make deposit`
+
+### 1. Prérequis
+* [Docker](https://docs.docker.com/get-docker/) et [Docker Compose](https://docs.docker.com/compose/) installés sur votre serveur/machine.
+* Fichiers de configuration initialisés (`config/global.json`, `config/etf.json`, `config/strategies.json`).
+* Fichier `.env` configuré à la racine pour les notifications (voir `.env.example`).
+
+### 2. Démarrage du conteneur en arrière-plan
+
+Pour construire l'image et lancer le conteneur en mode détaché :
+
+```bash
+docker compose up -d --build
+```
+
+### 3. Gestion & Commandes utiles
+* Vérifier l'état du conteneur :
+
+```Bash
+docker compose ps
+```
+
+* Consulter les logs de la crontab :
+
+```Bash
+tail -f logs/cron.log
+```
+
+* Afficher les logs système du conteneur :
+
+```Bash
+docker compose logs -f
+```
+
+* Exécuter une commande manuellement à l'intérieur du conteneur :
+
+```Bash
+# Lancer une passe journalière immédiate
+docker compose exec pea-engine make daily
+
+# Recalibrer les stratégies
+docker compose exec pea-engine make strategies
+
+# Réinitialiser le portefeuille
+docker compose exec pea-engine make reset
+```
+
+* Arrêter le conteneur :
+
+```Bash
+docker compose down
+```
+**Note sur la persistance : Les dossiers config/, data/ et logs/ sont montés sous forme de volumes. Toutes les valorisations, les historiques d'ordres (data/latest_actions.json) et l'état du compte (data/state.json) sont conservés sur votre machine hôte même après l'arrêt ou la reconstruction du conteneur.**

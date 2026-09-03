@@ -4,12 +4,12 @@ services:
   pea-engine:
     build: .
     container_name: pea_quant_engine
-    restart: "no"
+    restart: unless-stopped
     environment:
       - TZ=Europe/Paris
       - ENV=production
     volumes:
-      # Montages pour persister l'état du portefeuille et les fichiers de log
+      - ./config:/app/config
       - ./data:/app/data
       - ./logs:/app/logs
     env_file:
