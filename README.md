@@ -1,41 +1,105 @@
-# PEA Quantitative Optimization & Automation Engine
+# 📊 PEA Quantitative Optimization & Automation Engine
 
-Moteur d'allocation d'actifs et de signaux quantitatifs pour Plan d'Épargne en Actions (PEA). Le système sépare une gestion indicielle de long terme et une gestion tactique sur les volumes européens.
+Moteur d'allocation d'actifs, d'aide à la décision et de trading quantitatif conçu pour un Plan d'Épargne en Actions (PEA) français (quel que soit le courtier).
 
----
-
-## 1. Architecture du portefeuille (Core / Satellite)
-
-* **Poche Coeur (75 %)** :
-  * MSCI World (`EWLD.PA` via proxy `URTH`)
-  * Nasdaq 100 (`PUST.PA` via proxy `QQQ`)
-  * Asie Émergente (`PAASI.PA` via proxy `EEM`)
-* **Poche Satellite (25 %)** :
-  * CAC 40 (`CACC.PA`) : bascule dynamique titres/espèces.
+Le projet combine une gestion de portefeuille **Core / Satellite** et propose une architecture modulaire découplant les configurations d'actifs (`config/`), les stratégies d'arbitrage (`strategies/`), la persistance d'état (`data/`) et l'exécution quotidienne.
 
 ---
 
-## 2. Logique algorithmique
+## 🏗️ Architecture d'Allocation (Core / Satellite)
 
-* **Walk-Forward 2 mois (CAC 40)** : optimisation glissante des seuils de volume pour déterminer l'exposition totale ou le passage en liquidités.
-* **Paliers de Drawdown (Poche Coeur)** : détection des replis sous les plus-hauts historiques (ATH) couplée à un filtre de volume moyen (`Vol_SMA`).
-* **Gestion des ordres réels** : dimensionnement sans fractionnement de parts, adapté aux contraintes réglementaires du PEA.
+Le moteur gère deux poches d'investissement distinctes :
+
+* **Poche Cœur (Core — Passive & Hybride)** :
+  * **Exposition indicielle mondiale (Buy & Hold)** : Maintien continu à 100 % investi pour capter l'effet des intérêts composés à long terme.
+  * **Exposition croissance / thématique (Gestion Hybride Drawdown/Volume)** : Détection des creux sous les sommets historiques (ATH) avec filtres de volume pour réinvestir par paliers progressifs.
+* **Poche Satellite (Tactique)** :
+  * **Exposition cyclique (Bascule Titres / Cash)** : Allocation dynamique pilotée par optimisation glissante Walk-Forward sur les variations de volume de l'actif.
 
 ---
 
-## 3. Structure du projet
+## 🚀 Fonctionnalités Clés
+
+1. **Contraintes PEA & Parts Entières** : Calcul d'ordres fondé strictement sur des nombres entiers d'actifs (`int`), sans fractionnement d'actions, avec conservation automatique du reliquat de trésorerie.
+2. **Architecture Modulaire** : Chaque stratégie est un module fonctionnel indépendant, facilement testable et interchangeable via un registre central.
+3. **Calibration Multi-Périodes (Walk-Forward & Grid Search)** : Recherche d'hyperparamètres sur 1Y, 2Y, 3Y et 5Y simultanément pour éviter le surapprentissage (*overfitting*) et le biais d'anticipation (*look-ahead bias*).
+4. **Smart Rebalancing (Apport Mensuel)** : Allocation des versements périodiques orientée en priorité vers les lignes les plus sous-pondérées par rapport aux cibles théoriques (`target_weight`), évitant les arbitrages fiscaux superflus.
+5. **Persistance & Écritures Atomiques** : Suivi de l'état du portefeuille (`data/state.json`) et génération quotidienne du journal d'ordres (`data/latest_actions.json`).
+
+---
+
+## 📁 Structure du Projet
 
 ```text
-├── pea_daily_alerts.py         # Script d'exécution quotidienne et alertes
-├── backtest_cac40_volume.py    # Moteur de backtest Walk-Forward (CAC 40)
-├── optimizer_grid_search.py    # Grille d'optimisation multi-actifs (Alpha / Sharpe)
-├── requirements.txt            # Dépendances Python
-└── README.md
+├── config/
+│   ├── global.example.json      # Modèle de configuration globale (capital, courtier, apport)
+│   ├── etf.example.json         # Modèle de déclaration des actifs et des stratégies
+│   └── strategies.example.json  # Modèle de sortie des hyperparamètres calibrés
+├── data/
+│   ├── state.json               # État persistant du compte (titres détenus, liquidités, valorisation)
+│   └── latest_actions.json      # Journal quotidien des signaux et ordres à exécuter
+├── strategies/
+│   ├── __init__.py              # Registre fonctionnel des stratégies disponibles
+│   ├── buy_and_hold.py          # Module d'investissement passif Buy & Hold
+│   ├── walk_forward_volume.py   # Module d'optimisation glissante sur volumes
+│   └── hybrid_drawdown.py       # Module d'arbitrage Drawdown / Volume Proxy
+├── jsonutils.py                 # Utilitaires de lecture/écriture atomique sécurisée
+├── optimize_strategies.py       # Script d'optimisation et de calibration des hyperparamètres
+├── pea_daily_engine.py          # Moteur quotidien d'analyse de marché et de signaux
+├── deposit.py                   # Script d'injection des versements périodiques
+├── reset_portfolio.py           # Script de réinitialisation de l'état du portefeuille
+├── Makefile                     # Raccourcis d'automatisation
+├── requirements.txt             # Dépendances Python
+└── README.md                    # Documentation du dépôt
 ```
 
-## 4. Installation et exécution
+## ⚙️ Installation & Démarrage Rapide
 
+### 1. Prérequis
+* Python 3.10+ (compatible Linux, macOS, WSL)
+* Un environnement virtuel dédié (`venv` recommandé)
+
+### 2. Installation des dépendances
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-python3 pea_daily_alerts.py
+```
+
+### 3. Création des fichiers de configuration
+
+**Initialisez vos configurations locales à partir des gabarits fournis** :
+```Bash
+cp config/global.example.json config/global.json
+cp config/etf.example.json config/etf.json
+```
+Éditez ces fichiers pour renseigner votre capital de départ, votre versement périodique et vos actifs cibles.
+
+## 🛠️ Utilisation (`Makefile`)
+
+| Commande | Action |
+|---|---|
+| `make strategies` | Calibre l'ensemble des stratégies sur les historiques de marché et met à jour `config/strategies.json`. |
+| `make reset` | Réinitialise `data/state.json` et prépare les ordres d'achat d'initialisation dans `data/latest_actions.json`. |
+| `make daily` | Analyse la dernière clôture de marché, actualise les valorisations et génère les ordres dans `data/latest_actions.json`. |
+| `make deposit` | Calcule la meilleure affectation du versement périodique pour rééquilibrer le portefeuille en parts entières. |
+
+---
+
+## 🔄 Cycle de Fonctionnement Type
+
+1. **Initialisation (Jour 1)** :
+```bash
+make strategies
+make reset
+```
+2. **Routine Quotidienne (Soir après clôture ou Matin avant ouverture)** :
+```Bash
+make daily
+```
+Consultez le fichier data/latest_actions.json pour identifier les ordres à passer chez votre courtier.
+
+3. **Lors de chaque apport d'épargne** :
+```Bash
+make deposit
 ```
