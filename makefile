@@ -1,4 +1,4 @@
-.PHONY: strategies daily deposit reset
+.PHONY: strategies daily deposit reset backtest
 
 strategies:
 	@echo "Calibration des stratégies quantitatives..."
@@ -15,3 +15,7 @@ deposit:
 reset:
 	@echo "Remise à zéro complète du portefeuille sur la base des configs..."
 	python3 reset_portfolio.py
+
+backtest:
+	@echo "Exécution du backtest sur la période $(if $(period),$(period),1m)..."
+	python3 backtest.py --period $(if $(period),$(period),1m)
