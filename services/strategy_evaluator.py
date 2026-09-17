@@ -82,58 +82,93 @@ def evaluate_strategy(strat_type: str, df: pd.DataFrame, etf_state: dict, params
             reason = f"Volume ({int(last_vol):,}) dans le tunnel neutre [{best_low:,} - {best_high:,}]."
 
     # --- 3. STRATÉGIE HYBRIDE (ATH / DRAWDOWN / PROXY) ---
+    # --- 3. STRATÉGIE HYBRIDE DOUBLE RÉGIME (BULL / BEAR AVEC FILTRE DE TENDANCE) ---
     elif strat_type == "hybrid_ath_drawdown_volume_proxy":
-        df["Vol_SMA"] = df["Signal_Volume"].rolling(window=params.get("vol_sma", 20)).mean()
-        vol_sma = float(df["Vol_SMA"].iloc[-1]) if not pd.isna(df["Vol_SMA"].iloc[-1]) else 0.0
-        time_stop = params.get("time_stop", 15)
-        cash_target = params.get("cash_target", 0.15)
+        trend_window = params.get("trend_sma", 200)
+        df["Trend_SMA"] = df["Price"].rolling(window=trend_window, min_periods=30).mean()
+        trend_sma = float(df["Trend_SMA"].iloc[-1]) if not pd.isna(df["Trend_SMA"].iloc[-1]) else last_price
+        
+        time_stop = params.get("time_stop", 30)
+        bear_cash_target = params.get("bear_cash_target", 0.50)
         p1, p2, p3 = params.get("paliers", [-0.05, -0.10, -0.15])
         
         cur_val = (shares_held * last_price) + cash_avail
+        is_bull = (last_price >= trend_sma)
 
-        # 1. Time Stop
-        if cash_avail >= last_price and days_in_cash >= time_stop:
-            shares_to_buy = int(cash_avail / last_price)
-            signal = "🟢 ACHAT (TIME STOP)"
-            action_type = "BUY"
-            shares_to_trade = shares_to_buy
-            estimated_cost = round(shares_to_buy * last_price, 2)
-            reason = f"Time stop atteint ({days_in_cash} jours en cash >= {time_stop}j). Réinvestissement."
-        # 2. Prise de bénéfices sur ATH
-        elif current_dd >= -0.005 and cash_avail < (cur_val * 0.04) and last_vol < vol_sma:
-            needed_cash = (cur_val * cash_target) - cash_avail
-            shares_to_sell = int(needed_cash / last_price)
-            if shares_to_sell > 0 and shares_to_sell <= shares_held:
-                signal = "🔴 ALLÉGEMENT SUR ATH"
-                action_type = "SELL"
-                shares_to_trade = shares_to_sell
-                estimated_cost = round(shares_to_sell * last_price, 2)
-                reason = f"ATH avec volume sous moyenne SMA ({int(last_vol):,} < {int(vol_sma):,}). Écrémage."
-        # 3. Renforts Drawdown
-        elif current_dd <= p3 and buy_stage < 3 and cash_avail >= last_price:
-            shares_to_buy = int(cash_avail / last_price)
-            signal = "🟢 ACHAT PALIER 3"
-            action_type = "BUY"
-            shares_to_trade = shares_to_buy
-            estimated_cost = round(shares_to_buy * last_price, 2)
-            reason = f"Drawdown sévère ({current_dd*100:.1f} % <= {p3*100:.1f} %). Injection 100 % cash restant."
-        elif current_dd <= p2 and buy_stage < 2 and cash_avail >= last_price:
-            shares_to_buy = int((cash_avail * 0.50) / last_price)
-            if shares_to_buy > 0:
-                signal = "🟢 ACHAT PALIER 2"
-                action_type = "BUY"
-                shares_to_trade = shares_to_buy
-                estimated_cost = round(shares_to_buy * last_price, 2)
-                reason = f"Correction ({current_dd*100:.1f} % <= {p2*100:.1f} %). Injection 50 % cash."
-        elif current_dd <= p1 and buy_stage < 1 and cash_avail >= last_price:
-            shares_to_buy = int((cash_avail * 0.33) / last_price)
-            if shares_to_buy > 0:
-                signal = "🟢 ACHAT PALIER 1"
-                action_type = "BUY"
-                shares_to_trade = shares_to_buy
-                estimated_cost = round(shares_to_buy * last_price, 2)
-                reason = f"Repli initial ({current_dd*100:.1f} % <= {p1*100:.1f} %). Injection 33 % cash."
+        if is_bull:
+            # ==========================================
+            # 🟢 RÉGIME BULL : Tendance haussière saine
+            # ==========================================
+            # Règle clé : Ne JAMAIS vendre sur ATH (Let winners run).
+            # Tout cash disponible est réinvesti pour profiter du momentum.
+            if cash_avail >= last_price:
+                shares_to_buy = int(cash_avail / last_price)
+                if shares_to_buy > 0:
+                    signal = "🟢 ACHAT TENDANCE BULL"
+                    action_type = "BUY"
+                    shares_to_trade = shares_to_buy
+                    estimated_cost = round(shares_to_buy * last_price, 2)
+                    reason = f"Régime Bull (Cours {last_price:.2f} € >= SMA {trend_sma:.2f} €). Réinvestissement dynamique."
+            else:
+                signal = "⚪ MAINTIEN BULL"
+                action_type = "HOLD"
+                shares_to_trade = 0
+                reason = f"Régime Bull (Cours {last_price:.2f} € >= SMA {trend_sma:.2f} €). Pleinement investi."
+
         else:
-            reason = f"Drawdown ({current_dd*100:.1f} %) au-dessus des paliers d'achat."
+            # ==========================================
+            # 🔴 RÉGIME BEAR : Tendance baissière / repli
+            # ==========================================
+            target_cash = cur_val * bear_cash_target
+            
+            # 1. Sortie de protection si cassure sous la SMA et pas encore assez de cash sécurisé
+            if shares_held > 0 and cash_avail < (target_cash * 0.8) and current_dd > p1:
+                needed_cash = target_cash - cash_avail
+                shares_to_sell = int(needed_cash / last_price)
+                if shares_to_sell > 0 and shares_to_sell <= shares_held:
+                    signal = "🔴 ALLÉGEMENT SÉCURITÉ BEAR"
+                    action_type = "SELL"
+                    shares_to_trade = shares_to_sell
+                    estimated_cost = round(shares_to_sell * last_price, 2)
+                    reason = f"Cassure sous SMA ({last_price:.2f} € < {trend_sma:.2f} €). Sécurisation de {int(bear_cash_target*100)}% de cash."
+
+            # 2. Réinjections par paliers contrariens (DCA sur creux)
+            elif current_dd <= p3 and buy_stage < 3 and cash_avail >= last_price:
+                shares_to_buy = int(cash_avail / last_price)
+                if shares_to_buy > 0:
+                    signal = "🟢 ACHAT PALIER 3"
+                    action_type = "BUY"
+                    shares_to_trade = shares_to_buy
+                    estimated_cost = round(shares_to_buy * last_price, 2)
+                    reason = f"Drawdown sévère en Bear ({current_dd*100:.1f} % <= {p3*100:.1f} %). Injection 100 % cash restant."
+            elif current_dd <= p2 and buy_stage < 2 and cash_avail >= last_price:
+                shares_to_buy = int((cash_avail * 0.50) / last_price)
+                if shares_to_buy > 0:
+                    signal = "🟢 ACHAT PALIER 2"
+                    action_type = "BUY"
+                    shares_to_trade = shares_to_buy
+                    estimated_cost = round(shares_to_buy * last_price, 2)
+                    reason = f"Correction marquée en Bear ({current_dd*100:.1f} % <= {p2*100:.1f} %). Injection 50 % cash."
+            elif current_dd <= p1 and buy_stage < 1 and cash_avail >= last_price:
+                shares_to_buy = int((cash_avail * 0.33) / last_price)
+                if shares_to_buy > 0:
+                    signal = "🟢 ACHAT PALIER 1"
+                    action_type = "BUY"
+                    shares_to_trade = shares_to_buy
+                    estimated_cost = round(shares_to_buy * last_price, 2)
+                    reason = f"Repli initial en Bear ({current_dd*100:.1f} % <= {p1*100:.1f} %). Injection 33 % cash."
+            elif cash_avail >= last_price and days_in_cash >= time_stop:
+                shares_to_buy = int(cash_avail / last_price)
+                if shares_to_buy > 0:
+                    signal = "🟢 ACHAT REBOND (TIME STOP)"
+                    action_type = "BUY"
+                    shares_to_trade = shares_to_buy
+                    estimated_cost = round(shares_to_buy * last_price, 2)
+                    reason = f"Stabilisation en cash ({days_in_cash}j >= {time_stop}j). Réinjection progressive."
+            else:
+                signal = "⚪ MAINTIEN BEAR"
+                action_type = "HOLD"
+                shares_to_trade = 0
+                reason = f"Régime Bear (Cours {last_price:.2f} € < SMA {trend_sma:.2f} €). En attente de palier ou retournement."
 
     return signal, action_type, shares_to_trade, estimated_cost, reason

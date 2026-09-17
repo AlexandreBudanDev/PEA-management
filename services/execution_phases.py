@@ -142,6 +142,8 @@ def execute_sells(intentions: dict, state: dict, etf_data: dict):
                 d["last_price"], d["prev_close"], d["daily_pct"]
             )
             intent["executed"] = True
+            state["etfs"][code]["buy_stage"] = 0
+            state["etfs"][code]["days_in_cash"] = 0
 
 
 def settle_repayments(debts_to_repay: list, state: dict, etf_data: dict):
@@ -185,6 +187,17 @@ def execute_buys(intentions: dict, state: dict, etf_data: dict):
                 )
                 intent["shares_to_trade"] = shares_to_buy
                 intent["executed"] = True
+
+                # Persistance du palier d'achat (buy_stage)
+                sig = intent.get("signal", "")
+                if "PALIER 3" in sig:
+                    state["etfs"][code]["buy_stage"] = 3
+                elif "PALIER 2" in sig:
+                    state["etfs"][code]["buy_stage"] = 2
+                elif "PALIER 1" in sig:
+                    state["etfs"][code]["buy_stage"] = 1
+                elif "BULL" in sig or "TIME STOP" in sig:
+                    state["etfs"][code]["buy_stage"] = 0
             else:
                 intent["action_type"] = "HOLD"
                 intent["shares_to_trade"] = 0

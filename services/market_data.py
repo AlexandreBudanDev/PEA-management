@@ -3,8 +3,8 @@ import yfinance as yf
 
 
 def fetch_latest_data(exec_ticker: str, signal_ticker: str) -> pd.DataFrame:
-    """Télécharge l'historique récent sur 6 mois pour calculer les signaux."""
-    start_str = (pd.Timestamp.today() - pd.DateOffset(months=6)).strftime("%Y-%m-%d")
+    """Télécharge l'historique sur 2 ans pour calculer la SMA 200 et les signaux."""
+    start_str = (pd.Timestamp.today() - pd.DateOffset(years=2)).strftime("%Y-%m-%d")
     df_exec = yf.download(exec_ticker, start=start_str, interval="1d", progress=False, auto_adjust=False)
     
     if exec_ticker == signal_ticker:
