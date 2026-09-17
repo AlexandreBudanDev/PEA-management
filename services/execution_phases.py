@@ -3,7 +3,13 @@ from services.market_data import fetch_latest_data
 from services.strategy_evaluator import evaluate_strategy, calculate_risk_factor
 from services.portfolio import update_position_metrics
 
+
 def fetch_data(etfs: dict, strategies: dict) -> dict:
+    """
+    Phase 0 : Récupération des données et évaluation des risques.
+    Télécharge les données de marché (via yfinance) pour chaque ETF,
+    calcule son drawdown actuel et évalue son facteur de risque (volatilité).
+    """
     etf_data = {}
     for code, info in etfs.items():
         strat_info = strategies.get(code, {})
@@ -17,6 +23,7 @@ def fetch_data(etfs: dict, strategies: dict) -> dict:
         df["ATH"] = df["Price"].cummax()
         df["Drawdown"] = (df["Price"] - df["ATH"]) / df["ATH"]
         
+        # Le facteur de risque sert plus tard pour déterminer vers quel ETF faire le "Cash Sweeping"
         risk = calculate_risk_factor(df)
         
         etf_data[code] = {
@@ -32,6 +39,12 @@ def fetch_data(etfs: dict, strategies: dict) -> dict:
 
 
 def evaluate_intentions(etfs: dict, strategies: dict, state: dict, etf_data: dict) -> dict:
+    """
+    Phase 1 : Calcul des intentions natives.
+    Fait tourner l'algorithme de stratégie de chaque ETF pour déterminer s'il
+    doit acheter (BUY), vendre (SELL) ou attendre (HOLD).
+    Pour ce calcul, le cash prêté à d'autres ETF est compté virtuellement.
+    """
     intentions = {}
     for code, info in etfs.items():
         if code not in etf_data:
@@ -44,6 +57,7 @@ def evaluate_intentions(etfs: dict, strategies: dict, state: dict, etf_data: dic
             "shares_held": 0, "cash_allocated": 0.0, "buy_stage": 0, "days_in_cash": 0
         })
         
+        # Calcul du cash virtuel (cash réel + l'argent prêté à d'autres ETF via Cash Sweeping)
         real_cash = etf_state.get("cash_allocated", 0.0)
         virtual_cash = real_cash
         for debt in state.get("internal_debts", []):
@@ -51,6 +65,7 @@ def evaluate_intentions(etfs: dict, strategies: dict, state: dict, etf_data: dic
                 borrower_price = etf_data[debt["borrower"]]["last_price"]
                 virtual_cash += debt["shares_held_for_debt"] * borrower_price
                 
+        # On injecte temporairement le cash virtuel pour évaluer l'algorithme
         etf_state["cash_allocated"] = virtual_cash
         
         d = etf_data[code]
@@ -58,6 +73,7 @@ def evaluate_intentions(etfs: dict, strategies: dict, state: dict, etf_data: dic
             strat_type, d["df"], etf_state, params, d["last_price"], d["last_vol"], d["current_dd"]
         )
         
+        # On remet le cash réel pour éviter la triche comptable
         etf_state["cash_allocated"] = real_cash
         
         intentions[code] = {
@@ -70,6 +86,12 @@ def evaluate_intentions(etfs: dict, strategies: dict, state: dict, etf_data: dic
 
 
 def recover_debts(state: dict, intentions: dict) -> list:
+    """
+    Phase 2 : Appels de marges (Recouvrement des dettes inter-ETF).
+    Vérifie si un ETF qui avait prêté son argent inactif veut maintenant acheter.
+    Si c'est le cas, on force l'emprunteur à vendre les parts achetées avec ce prêt
+    pour générer le cash de remboursement.
+    """
     internal_debts = state.get("internal_debts", [])
     active_debts = []
     debts_to_repay = []
@@ -79,9 +101,11 @@ def recover_debts(state: dict, intentions: dict) -> list:
         borrower = debt["borrower"]
         shares = debt["shares_held_for_debt"]
         
+        # Si le prêteur veut acheter nativement
         if lender in intentions and intentions[lender]["action_type"] == "BUY":
             if borrower in intentions:
                 b_intent = intentions[borrower]
+                # L'emprunteur est forcé de vendre
                 if b_intent["action_type"] == "SELL":
                     b_intent["shares_to_trade"] += shares
                     b_intent["reason"] += f" (+ Vente forcée de {shares} parts pour rembourser {lender}.)"
@@ -94,6 +118,7 @@ def recover_debts(state: dict, intentions: dict) -> list:
             else:
                 active_debts.append(debt)
         else:
+            # Le prêt court toujours
             active_debts.append(debt)
             
     state["internal_debts"] = active_debts
@@ -101,6 +126,10 @@ def recover_debts(state: dict, intentions: dict) -> list:
 
 
 def execute_sells(intentions: dict, state: dict, etf_data: dict):
+    """
+    Phase 3 : Exécution de toutes les ventes (Natives + Forcées).
+    Les ETFs qui vendent transforment leurs parts en cash.
+    """
     for code in list(intentions.keys()):
         intent = intentions[code]
         if intent["action_type"] == "SELL" and intent["shares_to_trade"] > 0:
@@ -116,6 +145,11 @@ def execute_sells(intentions: dict, state: dict, etf_data: dict):
 
 
 def settle_repayments(debts_to_repay: list, state: dict, etf_data: dict):
+    """
+    Phase 4 : Transferts de trésorerie.
+    On déplace formellement le cash de la poche de l'emprunteur vers la poche du prêteur.
+    L'ETF prêteur retrouve ainsi son pouvoir d'achat pour exécuter son propre ordre.
+    """
     for debt in debts_to_repay:
         lender = debt["lender"]
         borrower = debt["borrower"]
@@ -129,12 +163,17 @@ def settle_repayments(debts_to_repay: list, state: dict, etf_data: dict):
 
 
 def execute_buys(intentions: dict, state: dict, etf_data: dict):
+    """
+    Phase 5 : Exécution de tous les achats.
+    Puisque les dettes sont réglées, le pouvoir d'achat affiché est réel.
+    """
     for code in list(intentions.keys()):
         intent = intentions[code]
         if intent["action_type"] == "BUY":
             etf_state = state["etfs"][code]
             d = etf_data[code]
             
+            # Recalcul de sûreté au cas où le cash récupéré d'une dette aurait varié à la baisse
             affordable_shares = int(etf_state["cash_allocated"] / d["last_price"])
             shares_to_buy = min(intent["shares_to_trade"], affordable_shares)
             
@@ -153,12 +192,18 @@ def execute_buys(intentions: dict, state: dict, etf_data: dict):
 
 
 def cash_sweeping(intentions: dict, state: dict, etf_data: dict):
+    """
+    Phase 6 : Optimisation de la trésorerie (Cash Sweeping inter-ETF).
+    Cherche l'ETF avec le profil le moins risqué pour y investir la totalité
+    du cash dormant (provenant d'autres ETF qui n'achètent pas).
+    """
     valid_borrowers = [
         c for c in etf_data.keys() 
         if intentions.get(c, {}).get("action_type") != "SELL"
     ]
     
     if valid_borrowers:
+        # Sélection du "meilleur" emprunteur basé sur la volatilité la plus faible
         best_borrower = min(valid_borrowers, key=lambda c: etf_data[c]["risk"])
         borrower_price = etf_data[best_borrower]["last_price"]
         
@@ -166,18 +211,22 @@ def cash_sweeping(intentions: dict, state: dict, etf_data: dict):
             if intent["action_type"] != "BUY" and code != best_borrower:
                 lender_cash = state["etfs"][code]["cash_allocated"]
                 if lender_cash >= borrower_price:
+                    # L'emprunteur peut s'offrir des parts
                     shares_to_sweep = int(lender_cash / borrower_price)
                     cost = shares_to_sweep * borrower_price
                     
+                    # Transfert du cash
                     state["etfs"][code]["cash_allocated"] -= cost
                     state["etfs"][best_borrower]["cash_allocated"] += cost
                     
+                    # Achat au nom de l'emprunteur
                     state["etfs"][best_borrower] = update_position_metrics(
                         state["etfs"][best_borrower], 
                         f"🔵 SWEEPING ACHAT (pour {code})", "BUY", shares_to_sweep, cost,
                         borrower_price, etf_data[best_borrower]["prev_close"], etf_data[best_borrower]["daily_pct"]
                     )
                     
+                    # Enregistrement officiel de la dette dans le portefeuille
                     state["internal_debts"].append({
                         "lender": code,
                         "borrower": best_borrower,
@@ -187,6 +236,7 @@ def cash_sweeping(intentions: dict, state: dict, etf_data: dict):
                     
                     print(f"[!] CASH SWEEPING : {code} prête {cost:.2f} € à {best_borrower} (achat de {shares_to_sweep} parts).")
                     
+                    # Mise à jour du rapport de transaction pour l'utilisateur
                     b_intent = intentions[best_borrower]
                     if b_intent["action_type"] == "HOLD":
                         b_intent["action_type"] = "BUY"
@@ -199,6 +249,11 @@ def cash_sweeping(intentions: dict, state: dict, etf_data: dict):
 
 
 def update_holds(intentions: dict, state: dict, etf_data: dict):
+    """
+    Phase 7 : Mise à jour financière des positions conservées.
+    Même sans transactions, les portefeuilles fluctuent et il faut recalculer
+    les PnL (plus/moins-values latentes et journalières).
+    """
     for code in list(intentions.keys()):
         intent = intentions[code]
         if intent["action_type"] == "HOLD" and not intent.get("executed"):
@@ -211,6 +266,10 @@ def update_holds(intentions: dict, state: dict, etf_data: dict):
 
 
 def generate_reporting(etfs: dict, strategies: dict, state: dict, etf_data: dict, intentions: dict, prev_portfolio_val: float) -> dict:
+    """
+    Génère le dictionnaire JSON de bilan de la journée et met à jour
+    le grand total du portefeuille.
+    """
     actions_report = {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "has_pending_orders": False,
