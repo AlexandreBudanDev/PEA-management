@@ -133,19 +133,26 @@ def run_backtest(period: str):
         first_date = backtest_dates[0]
         last_date = backtest_dates[-1]
         
-        benchmark_shares = {}
+        benchmark_etf = {}
         benchmark_leftover_cash = 0.0
         for code in etfs:
             start_price = float(master_data[code].loc[:first_date]["Price"].iloc[-1])
             shares = int(cash_per_etf / start_price)
             cost = shares * start_price
-            benchmark_shares[code] = shares
-            benchmark_leftover_cash += (cash_per_etf - cost)
+            leftover = cash_per_etf - cost
+            benchmark_etf[code] = {
+                "start_price": start_price,
+                "shares": shares,
+                "leftover": leftover
+            }
+            benchmark_leftover_cash += leftover
 
         benchmark_final_value = benchmark_leftover_cash
         for code in etfs:
             end_price = float(master_data[code].loc[:last_date]["Price"].iloc[-1])
-            benchmark_final_value += benchmark_shares[code] * end_price
+            benchmark_etf[code]["end_price"] = end_price
+            benchmark_etf[code]["final_value"] = benchmark_etf[code]["shares"] * end_price + benchmark_etf[code]["leftover"]
+            benchmark_final_value += benchmark_etf[code]["shares"] * end_price
         # ----------------------------------------------------
 
         virtual_state = {
@@ -206,8 +213,9 @@ def run_backtest(period: str):
             for debt in debts_to_repay:
                  print(f"    -> REMBOURSEMENT : {debt['borrower']} rend à {debt['lender']}")
 
-        print("-" * 60)
-        print("📈 BILAN DU BACKTEST")
+        print("-" * 75)
+        print("📈 BILAN GLOBAL DU BACKTEST")
+        print("-" * 75)
         total_profit = virtual_state['portfolio_valuation'] - INITIAL_CAPITAL
         perf_pct = (total_profit / INITIAL_CAPITAL) * 100
         
@@ -217,14 +225,64 @@ def run_backtest(period: str):
         alpha = total_profit - bench_profit
         alpha_sign = "+" if alpha >= 0 else ""
 
-        print(f"Moteur Stratégie : {virtual_state['portfolio_valuation']:,.2f} € ({perf_pct:+.2f} %)")
-        print(f"Benchmark Passif : {benchmark_final_value:,.2f} € ({bench_perf_pct:+.2f} %)")
-        print(f"Différence (Alpha) : {alpha_sign}{alpha:.2f} € par rapport au Buy & Hold")
+        print(f"Moteur Stratégie       : {virtual_state['portfolio_valuation']:,.2f} € ({perf_pct:+.2f} %)")
+        print(f"Benchmark Passif Panier: {benchmark_final_value:,.2f} € ({bench_perf_pct:+.2f} %)")
+        print(f"Différence (Alpha)     : {alpha_sign}{alpha:.2f} € par rapport au Panier Passif")
         print(f"Cash final non investi : {virtual_state['total_cash']:,.2f} €")
+
+        print("\n" + "=" * 75)
+        print(f"📊 COMPARATIF PAR ETF (Allocation initiale : {cash_per_etf:,.0f} € / ETF)")
+        print("=" * 75)
+        print(f"{'ETF':<10} | {'Stratégie':<18} | {'Passif Buy&Hold':<18} | {'Alpha':<12} | {'Variation Cours':<15}")
+        print("-" * 80)
+        
+        for code in etfs:
+            start_p = benchmark_etf[code]["start_price"]
+            end_p = benchmark_etf[code]["end_price"]
+            price_change_pct = ((end_p - start_p) / start_p) * 100 if start_p else 0
+            
+            strat_val = virtual_state["etfs"][code]["current_valuation"]
+            strat_pct = ((strat_val - cash_per_etf) / cash_per_etf) * 100
+            
+            bench_val = benchmark_etf[code]["final_value"]
+            bench_pct = ((bench_val - cash_per_etf) / cash_per_etf) * 100
+            
+            diff_alpha = strat_val - bench_val
+            diff_sign = "+" if diff_alpha >= 0 else ""
+            
+            print(f"{code:<10} | {strat_val:>8.2f} € ({strat_pct:>+6.2f}%) | {bench_val:>8.2f} € ({bench_pct:>+6.2f}%) | {diff_sign}{diff_alpha:>7.2f} €  | {price_change_pct:>+6.2f}% ({start_p:.2f}€ -> {end_p:.2f}€)")
+
+        print("\n" + "=" * 75)
+        print(f"💡 SIMULATION : 100% DU CAPITAL ({INITIAL_CAPITAL:,.0f} €) EN PASSIF SUR UN SEUL ETF")
+        print("=" * 75)
+        for code in etfs:
+            start_p = benchmark_etf[code]["start_price"]
+            end_p = benchmark_etf[code]["end_price"]
+            shares_100 = int(INITIAL_CAPITAL / start_p)
+            leftover_100 = INITIAL_CAPITAL - (shares_100 * start_p)
+            val_100 = shares_100 * end_p + leftover_100
+            pnl_100 = val_100 - INITIAL_CAPITAL
+            pct_100 = (pnl_100 / INITIAL_CAPITAL) * 100
+            print(f"   {code:<10} : {val_100:,.2f} € ({pct_100:+.2f} %) | P&L: {pnl_100:+.2f} €")
+        print("-" * 75)
         
     # Restauration de la sortie standard
     sys.stdout = original_stdout
     print("✅ Backtest terminé avec succès !")
+    print(f"\n📈 BILAN SYNTHÉTIQUE ({period.upper()}) :")
+    print(f"  • Moteur Stratégie       : {virtual_state['portfolio_valuation']:,.2f} € ({perf_pct:+.2f} %)")
+    print(f"  • Benchmark Passif Panier: {benchmark_final_value:,.2f} € ({bench_perf_pct:+.2f} %)")
+    print(f"  • Alpha Global           : {alpha_sign}{alpha:.2f} €")
+    print(f"\n📊 Comparatif par ETF (Stratégie vs Passif avec {cash_per_etf:,.0f} €) :")
+    for code in etfs:
+        s_val = virtual_state["etfs"][code]["current_valuation"]
+        s_pct = ((s_val - cash_per_etf) / cash_per_etf) * 100
+        b_val = benchmark_etf[code]["final_value"]
+        b_pct = ((b_val - cash_per_etf) / cash_per_etf) * 100
+        d_alpha = s_val - b_val
+        d_sign = "+" if d_alpha >= 0 else ""
+        print(f"  • {code:<10} : Strat {s_val:,.2f} € ({s_pct:+.2f}%) vs Passif {b_val:,.2f} € ({b_pct:+.2f}%) -> Alpha: {d_sign}{d_alpha:.2f} €")
+    print(f"\n📄 Rapport complet disponible dans : {log_file}")
     
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Moteur de Backtest PEA")

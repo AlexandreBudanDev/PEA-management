@@ -18,4 +18,4 @@ reset:
 
 backtest:
 	@echo "Exécution du backtest sur la période $(if $(period),$(period),1m)..."
-	python3 backtest.py --period $(if $(period),$(period),1m)
+	python3 -u backtest.py --period $(if $(period),$(period),1m)
