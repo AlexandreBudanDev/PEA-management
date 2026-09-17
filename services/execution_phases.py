@@ -3,7 +3,7 @@ from services.market_data import fetch_latest_data
 from services.strategy_evaluator import evaluate_strategy, calculate_risk_factor
 from services.portfolio import update_position_metrics
 
-def phase_0_fetch_data(etfs: dict, strategies: dict) -> dict:
+def fetch_data(etfs: dict, strategies: dict) -> dict:
     etf_data = {}
     for code, info in etfs.items():
         strat_info = strategies.get(code, {})
@@ -31,7 +31,7 @@ def phase_0_fetch_data(etfs: dict, strategies: dict) -> dict:
     return etf_data
 
 
-def phase_1_evaluate_intentions(etfs: dict, strategies: dict, state: dict, etf_data: dict) -> dict:
+def evaluate_intentions(etfs: dict, strategies: dict, state: dict, etf_data: dict) -> dict:
     intentions = {}
     for code, info in etfs.items():
         if code not in etf_data:
@@ -69,7 +69,7 @@ def phase_1_evaluate_intentions(etfs: dict, strategies: dict, state: dict, etf_d
     return intentions
 
 
-def phase_2_recover_debts(state: dict, intentions: dict) -> list:
+def recover_debts(state: dict, intentions: dict) -> list:
     internal_debts = state.get("internal_debts", [])
     active_debts = []
     debts_to_repay = []
@@ -100,7 +100,7 @@ def phase_2_recover_debts(state: dict, intentions: dict) -> list:
     return debts_to_repay
 
 
-def phase_3_execute_sells(intentions: dict, state: dict, etf_data: dict):
+def execute_sells(intentions: dict, state: dict, etf_data: dict):
     for code in list(intentions.keys()):
         intent = intentions[code]
         if intent["action_type"] == "SELL" and intent["shares_to_trade"] > 0:
@@ -115,7 +115,7 @@ def phase_3_execute_sells(intentions: dict, state: dict, etf_data: dict):
             intent["executed"] = True
 
 
-def phase_4_settle_repayments(debts_to_repay: list, state: dict, etf_data: dict):
+def settle_repayments(debts_to_repay: list, state: dict, etf_data: dict):
     for debt in debts_to_repay:
         lender = debt["lender"]
         borrower = debt["borrower"]
@@ -128,7 +128,7 @@ def phase_4_settle_repayments(debts_to_repay: list, state: dict, etf_data: dict)
             print(f"[!] DETTE RECOUVREE : {borrower} rend {recovered_cash:.2f} € à {lender} suite à la vente de {shares} parts.")
 
 
-def phase_5_execute_buys(intentions: dict, state: dict, etf_data: dict):
+def execute_buys(intentions: dict, state: dict, etf_data: dict):
     for code in list(intentions.keys()):
         intent = intentions[code]
         if intent["action_type"] == "BUY":
@@ -152,7 +152,7 @@ def phase_5_execute_buys(intentions: dict, state: dict, etf_data: dict):
                 intent["reason"] = "Fonds insuffisants pour exécuter l'achat."
 
 
-def phase_6_cash_sweeping(intentions: dict, state: dict, etf_data: dict):
+def cash_sweeping(intentions: dict, state: dict, etf_data: dict):
     valid_borrowers = [
         c for c in etf_data.keys() 
         if intentions.get(c, {}).get("action_type") != "SELL"
@@ -198,7 +198,7 @@ def phase_6_cash_sweeping(intentions: dict, state: dict, etf_data: dict):
                         b_intent["reason"] += f" (+ Sweeping {shares_to_sweep} parts pour {code})."
 
 
-def phase_7_update_holds(intentions: dict, state: dict, etf_data: dict):
+def update_holds(intentions: dict, state: dict, etf_data: dict):
     for code in list(intentions.keys()):
         intent = intentions[code]
         if intent["action_type"] == "HOLD" and not intent.get("executed"):

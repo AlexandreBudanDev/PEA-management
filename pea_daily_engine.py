@@ -6,14 +6,14 @@ warnings.filterwarnings("ignore")
 from services.config_loader import load_json, save_json, GLOBAL_FILE, ETF_FILE, STRATEGIES_FILE, STATE_FILE, ACTIONS_FILE
 from services.state_manager import init_or_load_state
 from services.execution_phases import (
-    phase_0_fetch_data,
-    phase_1_evaluate_intentions,
-    phase_2_recover_debts,
-    phase_3_execute_sells,
-    phase_4_settle_repayments,
-    phase_5_execute_buys,
-    phase_6_cash_sweeping,
-    phase_7_update_holds,
+    fetch_data,
+    evaluate_intentions,
+    recover_debts,
+    execute_sells,
+    settle_repayments,
+    execute_buys,
+    cash_sweeping,
+    update_holds,
     generate_reporting
 )
 
@@ -38,18 +38,31 @@ def run_daily_engine():
     prev_portfolio_val = state.get("portfolio_valuation", 0.0)
 
     # ---------------------------------------------------------
-    # EXÉCUTION DES PHASES DU MOTEUR
+    # EXÉCUTION DU MOTEUR D'ANALYSE ET DE TRANSACTION
     # ---------------------------------------------------------
-    etf_data = phase_0_fetch_data(etfs, strategies)
-    intentions = phase_1_evaluate_intentions(etfs, strategies, state, etf_data)
+    # Phase 0 : Récupération des données et évaluation des risques
+    etf_data = fetch_data(etfs, strategies)
     
-    debts_to_repay = phase_2_recover_debts(state, intentions)
+    # Phase 1 : Calcul des intentions natives de chaque ETF
+    intentions = evaluate_intentions(etfs, strategies, state, etf_data)
     
-    phase_3_execute_sells(intentions, state, etf_data)
-    phase_4_settle_repayments(debts_to_repay, state, etf_data)
-    phase_5_execute_buys(intentions, state, etf_data)
-    phase_6_cash_sweeping(intentions, state, etf_data)
-    phase_7_update_holds(intentions, state, etf_data)
+    # Phase 2 : Appels de marges (recouvrement des dettes)
+    debts_to_repay = recover_debts(state, intentions)
+    
+    # Phase 3 : Exécution des ventes
+    execute_sells(intentions, state, etf_data)
+    
+    # Phase 4 : Transferts de trésorerie pour les dettes
+    settle_repayments(debts_to_repay, state, etf_data)
+    
+    # Phase 5 : Exécution des achats
+    execute_buys(intentions, state, etf_data)
+    
+    # Phase 6 : Optimisation de la trésorerie (balayage inactif)
+    cash_sweeping(intentions, state, etf_data)
+    
+    # Phase 7 : Mise à jour des positions conservées
+    update_holds(intentions, state, etf_data)
 
     # ---------------------------------------------------------
     # REPORTING & SYNTHÈSE
