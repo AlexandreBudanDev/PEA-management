@@ -2,6 +2,13 @@ import pandas as pd
 import numpy as np
 
 
+def calculate_risk_factor(df: pd.DataFrame) -> float:
+    """Calcule la volatilité (écart-type des rendements) sur les 20 derniers jours."""
+    if "Pct_Change" not in df.columns or len(df) < 20:
+        return 999.0  # Valeur de repli si pas assez de data
+    return float(df["Pct_Change"].tail(20).std())
+
+
 def evaluate_strategy(strat_type: str, df: pd.DataFrame, etf_state: dict, params: dict, last_price: float, last_vol: float, current_dd: float) -> tuple:
     """
     Évalue la stratégie pour un ETF donné.
