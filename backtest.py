@@ -1,3 +1,5 @@
+import os
+import sys
 import argparse
 import pandas as pd
 import yfinance as yf
@@ -85,14 +87,22 @@ def run_backtest(period: str):
     }
     num_days = period_days_map.get(period, 22)
 
+    # Création du dossier logs/backtest/
+    os.makedirs("logs/backtest", exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_file = f"logs/backtest/backtest_{period}_{timestamp}.log"
+    
+    original_stdout = sys.stdout
+    
     print(f"🚀 Démarrage du Backtest PEA (Période: {period} = ~{num_days} jours ouvrés)")
+    print(f"📄 Les résultats détaillés seront enregistrés dans : {log_file}")
+    print("⏳ Traitement en cours...")
     
     etf_cfg = load_json(ETF_FILE, default={})
     strat_cfg = load_json(STRATEGIES_FILE, default={})
     etfs = etf_cfg.get("etfs", {})
     strategies = strat_cfg.get("strategies", {})
 
-    print("📥 Téléchargement de l'historique (2 ans)...")
     master_data = fetch_historical_data(etfs, strategies)
     if not master_data:
         print("[!] Erreur: Aucune donnée de marché récupérée.")
@@ -107,104 +117,116 @@ def run_backtest(period: str):
         
     backtest_dates = all_dates[-num_days:]
 
-    INITIAL_CAPITAL = 10000.0
-    cash_per_etf = INITIAL_CAPITAL / len(etfs)
-    
-    # ----------------------------------------------------
-    # CALCUL DU BENCHMARK PASSIF (BUY & HOLD)
-    # ----------------------------------------------------
-    first_date = backtest_dates[0]
-    last_date = backtest_dates[-1]
-    
-    benchmark_shares = {}
-    benchmark_leftover_cash = 0.0
-    for code in etfs:
-        start_price = float(master_data[code].loc[:first_date]["Price"].iloc[-1])
-        shares = int(cash_per_etf / start_price)
-        cost = shares * start_price
-        benchmark_shares[code] = shares
-        benchmark_leftover_cash += (cash_per_etf - cost)
+    # Redirection de la sortie vers le fichier log
+    with open(log_file, "w") as f_log:
+        sys.stdout = f_log
+        
+        print(f"🚀 RAPPORT DE BACKTEST PEA - Période: {period}")
+        print(f"Généré le : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        print("=" * 60)
 
-    benchmark_final_value = benchmark_leftover_cash
-    for code in etfs:
-        end_price = float(master_data[code].loc[:last_date]["Price"].iloc[-1])
-        benchmark_final_value += benchmark_shares[code] * end_price
-    # ----------------------------------------------------
+        INITIAL_CAPITAL = 10000.0
+        cash_per_etf = INITIAL_CAPITAL / len(etfs)
+        
+        # ----------------------------------------------------
+        # CALCUL DU BENCHMARK PASSIF (BUY & HOLD)
+        # ----------------------------------------------------
+        first_date = backtest_dates[0]
+        last_date = backtest_dates[-1]
+        
+        benchmark_shares = {}
+        benchmark_leftover_cash = 0.0
+        for code in etfs:
+            start_price = float(master_data[code].loc[:first_date]["Price"].iloc[-1])
+            shares = int(cash_per_etf / start_price)
+            cost = shares * start_price
+            benchmark_shares[code] = shares
+            benchmark_leftover_cash += (cash_per_etf - cost)
 
-    virtual_state = {
-        "total_cash": INITIAL_CAPITAL,
-        "total_invested": 0.0,
-        "portfolio_valuation": INITIAL_CAPITAL,
-        "total_daily_pnl_eur": 0.0,
-        "total_daily_pnl_pct": 0.0,
-        "total_unrealized_pnl_eur": 0.0,
-        "total_unrealized_pnl_pct": 0.0,
-        "internal_debts": [],
-        "etfs": {}
-    }
-    
-    for code in etfs:
-        virtual_state["etfs"][code] = {
-            "shares_held": 0,
-            "cash_allocated": cash_per_etf,
-            "pru": 0.0,
-            "buy_stage": 0,
-            "days_in_cash": 0,
-            "daily_pnl_eur": 0.0,
-            "daily_pnl_pct": 0.0,
-            "unrealized_pnl_eur": 0.0,
-            "unrealized_pnl_pct": 0.0,
-            "current_valuation": cash_per_etf
+        benchmark_final_value = benchmark_leftover_cash
+        for code in etfs:
+            end_price = float(master_data[code].loc[:last_date]["Price"].iloc[-1])
+            benchmark_final_value += benchmark_shares[code] * end_price
+        # ----------------------------------------------------
+
+        virtual_state = {
+            "total_cash": INITIAL_CAPITAL,
+            "total_invested": 0.0,
+            "portfolio_valuation": INITIAL_CAPITAL,
+            "total_daily_pnl_eur": 0.0,
+            "total_daily_pnl_pct": 0.0,
+            "total_unrealized_pnl_eur": 0.0,
+            "total_unrealized_pnl_pct": 0.0,
+            "internal_debts": [],
+            "etfs": {}
         }
-
-    print(f"\n💰 Capital initial : {INITIAL_CAPITAL} €")
-    print("-" * 60)
-
-    # BOUCLE TEMPORELLE
-    for date in backtest_dates:
-        prev_portfolio_val = virtual_state["portfolio_valuation"]
         
-        etf_data = build_etf_data_for_date(master_data, date)
-        if not etf_data:
-            continue
+        for code in etfs:
+            virtual_state["etfs"][code] = {
+                "shares_held": 0,
+                "cash_allocated": cash_per_etf,
+                "pru": 0.0,
+                "buy_stage": 0,
+                "days_in_cash": 0,
+                "daily_pnl_eur": 0.0,
+                "daily_pnl_pct": 0.0,
+                "unrealized_pnl_eur": 0.0,
+                "unrealized_pnl_pct": 0.0,
+                "current_valuation": cash_per_etf
+            }
+
+        print(f"\n💰 Capital initial : {INITIAL_CAPITAL} €")
+        print("-" * 60)
+
+        # BOUCLE TEMPORELLE
+        for date in backtest_dates:
+            prev_portfolio_val = virtual_state["portfolio_valuation"]
             
-        intentions = evaluate_intentions(etfs, strategies, virtual_state, etf_data)
-        debts_to_repay = recover_debts(virtual_state, intentions)
-        execute_sells(intentions, virtual_state, etf_data)
-        settle_repayments(debts_to_repay, virtual_state, etf_data)
-        execute_buys(intentions, virtual_state, etf_data)
-        cash_sweeping(intentions, virtual_state, etf_data)
-        update_holds(intentions, virtual_state, etf_data)
-        
-        generate_reporting(etfs, strategies, virtual_state, etf_data, intentions, prev_portfolio_val)
-
-        day_perf = virtual_state['total_daily_pnl_eur']
-        sign = "+" if day_perf >= 0 else ""
-        
-        print(f"[{date.strftime('%Y-%m-%d')}] Val: {virtual_state['portfolio_valuation']:,.2f} € | Perf: {sign}{day_perf:.2f} € | Investi: {virtual_state['total_invested']/virtual_state['portfolio_valuation']*100:.1f}%")
-
-        for code, intent in intentions.items():
-            if intent["action_type"] != "HOLD":
-                print(f"    -> {code} : {intent['action_type']} {intent['shares_to_trade']} parts ({intent['reason']})")
+            etf_data = build_etf_data_for_date(master_data, date)
+            if not etf_data:
+                continue
                 
-        for debt in debts_to_repay:
-             print(f"    -> REMBOURSEMENT : {debt['borrower']} rend à {debt['lender']}")
+            intentions = evaluate_intentions(etfs, strategies, virtual_state, etf_data)
+            debts_to_repay = recover_debts(virtual_state, intentions)
+            execute_sells(intentions, virtual_state, etf_data)
+            settle_repayments(debts_to_repay, virtual_state, etf_data)
+            execute_buys(intentions, virtual_state, etf_data)
+            cash_sweeping(intentions, virtual_state, etf_data)
+            update_holds(intentions, virtual_state, etf_data)
+            
+            generate_reporting(etfs, strategies, virtual_state, etf_data, intentions, prev_portfolio_val)
 
-    print("-" * 60)
-    print("📈 BILAN DU BACKTEST")
-    total_profit = virtual_state['portfolio_valuation'] - INITIAL_CAPITAL
-    perf_pct = (total_profit / INITIAL_CAPITAL) * 100
-    
-    bench_profit = benchmark_final_value - INITIAL_CAPITAL
-    bench_perf_pct = (bench_profit / INITIAL_CAPITAL) * 100
-    
-    alpha = total_profit - bench_profit
-    alpha_sign = "+" if alpha >= 0 else ""
+            day_perf = virtual_state['total_daily_pnl_eur']
+            sign = "+" if day_perf >= 0 else ""
+            
+            print(f"[{date.strftime('%Y-%m-%d')}] Val: {virtual_state['portfolio_valuation']:,.2f} € | Perf: {sign}{day_perf:.2f} € | Investi: {virtual_state['total_invested']/virtual_state['portfolio_valuation']*100:.1f}%")
 
-    print(f"Moteur Stratégie : {virtual_state['portfolio_valuation']:,.2f} € ({perf_pct:+.2f} %)")
-    print(f"Benchmark Passif : {benchmark_final_value:,.2f} € ({bench_perf_pct:+.2f} %)")
-    print(f"Différence (Alpha) : {alpha_sign}{alpha:.2f} € par rapport au Buy & Hold")
-    print(f"Cash final non investi : {virtual_state['total_cash']:,.2f} €")
+            for code, intent in intentions.items():
+                if intent["action_type"] != "HOLD":
+                    print(f"    -> {code} : {intent['action_type']} {intent['shares_to_trade']} parts ({intent['reason']})")
+                    
+            for debt in debts_to_repay:
+                 print(f"    -> REMBOURSEMENT : {debt['borrower']} rend à {debt['lender']}")
+
+        print("-" * 60)
+        print("📈 BILAN DU BACKTEST")
+        total_profit = virtual_state['portfolio_valuation'] - INITIAL_CAPITAL
+        perf_pct = (total_profit / INITIAL_CAPITAL) * 100
+        
+        bench_profit = benchmark_final_value - INITIAL_CAPITAL
+        bench_perf_pct = (bench_profit / INITIAL_CAPITAL) * 100
+        
+        alpha = total_profit - bench_profit
+        alpha_sign = "+" if alpha >= 0 else ""
+
+        print(f"Moteur Stratégie : {virtual_state['portfolio_valuation']:,.2f} € ({perf_pct:+.2f} %)")
+        print(f"Benchmark Passif : {benchmark_final_value:,.2f} € ({bench_perf_pct:+.2f} %)")
+        print(f"Différence (Alpha) : {alpha_sign}{alpha:.2f} € par rapport au Buy & Hold")
+        print(f"Cash final non investi : {virtual_state['total_cash']:,.2f} €")
+        
+    # Restauration de la sortie standard
+    sys.stdout = original_stdout
+    print("✅ Backtest terminé avec succès !")
     
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Moteur de Backtest PEA")
