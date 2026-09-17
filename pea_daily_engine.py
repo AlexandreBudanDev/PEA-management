@@ -12,7 +12,6 @@ from services.execution_phases import (
     execute_sells,
     settle_repayments,
     execute_buys,
-    cash_sweeping,
     update_holds,
     generate_reporting
 )
@@ -58,10 +57,7 @@ def run_daily_engine():
     # Phase 5 : Exécution des achats
     execute_buys(intentions, state, etf_data)
     
-    # Phase 6 : Optimisation de la trésorerie (balayage inactif)
-    cash_sweeping(intentions, state, etf_data)
-    
-    # Phase 7 : Mise à jour des positions conservées
+    # Phase 6 : Mise à jour des positions conservées
     update_holds(intentions, state, etf_data)
 
     # ---------------------------------------------------------

@@ -13,7 +13,6 @@ from services.execution_phases import (
     execute_sells,
     settle_repayments,
     execute_buys,
-    cash_sweeping,
     update_holds,
     generate_reporting
 )
@@ -191,7 +190,6 @@ def run_backtest(period: str):
             execute_sells(intentions, virtual_state, etf_data)
             settle_repayments(debts_to_repay, virtual_state, etf_data)
             execute_buys(intentions, virtual_state, etf_data)
-            cash_sweeping(intentions, virtual_state, etf_data)
             update_holds(intentions, virtual_state, etf_data)
             
             generate_reporting(etfs, strategies, virtual_state, etf_data, intentions, prev_portfolio_val)
