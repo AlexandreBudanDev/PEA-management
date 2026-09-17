@@ -7,29 +7,8 @@ import pandas as pd
 import warnings
 warnings.filterwarnings("ignore")
 
-from jsonutils import load_json, save_json
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_DIR = os.path.join(BASE_DIR, "config")
-DATA_DIR = os.path.join(BASE_DIR, "data")
-
-GLOBAL_FILE = os.path.join(CONFIG_DIR, "global.json")
-ETF_FILE = os.path.join(CONFIG_DIR, "etf.json")
-STATE_FILE = os.path.join(DATA_DIR, "state.json")
-ACTIONS_FILE = os.path.join(DATA_DIR, "latest_actions.json")
-
-
-def fetch_current_prices(tickers: list) -> dict:
-    """Récupère le dernier cours de clôture pour chaque ETF."""
-    prices = {}
-    for ticker in tickers:
-        df = yf.download(ticker, period="5d", interval="1d", progress=False, auto_adjust=False)
-        if not df.empty:
-            if isinstance(df.columns, pd.MultiIndex):
-                df = df.xs(ticker, level=1, axis=1) if ticker in df.columns.levels[1] else df.droplevel(1, axis=1)
-            p = df["Adj Close"].iloc[-1] if "Adj Close" in df.columns else df["Close"].iloc[-1]
-            prices[ticker] = float(p)
-    return prices
+from services.config_loader import load_json, save_json, GLOBAL_FILE, ETF_FILE, STATE_FILE, ACTIONS_FILE
+from services.market_data import fetch_current_prices
 
 
 def process_deposit(deposit_amount: float):

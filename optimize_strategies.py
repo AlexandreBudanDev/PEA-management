@@ -1,13 +1,8 @@
 import os
 from datetime import datetime
 import pandas as pd
-from jsonutils import load_json, save_json
+from services.config_loader import load_json, save_json, GLOBAL_FILE, ETF_FILE, STRATEGIES_FILE
 from strategies import get_strategy_runner
-
-CONFIG_DIR = os.path.join(os.path.dirname(__file__), "config")
-ETF_FILE = os.path.join(CONFIG_DIR, "etf.json")
-GLOBAL_FILE = os.path.join(CONFIG_DIR, "global.json")
-STRATEGIES_FILE = os.path.join(CONFIG_DIR, "strategies.json")
 
 
 def optimize_all():
