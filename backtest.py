@@ -19,12 +19,13 @@ from services.execution_phases import (
 
 
 def fetch_historical_data(etfs: dict, strategies: dict) -> dict:
-    """Télécharge 2 ans de données pour couvrir de longs backtests et les moyennes."""
-    start_str = (pd.Timestamp.today() - pd.DateOffset(years=2)).strftime("%Y-%m-%d")
-    master_data = {}
+    """Télécharge 6 ans de données pour couvrir les backtests longs (jusqu'à 5Y) et les calculs d'indicateurs."""
+    start_str = (pd.Timestamp.today() - pd.DateOffset(years=6)).strftime("%Y-%m-%d")
+    raw_data = {}
     
     for code, info in etfs.items():
-        signal_proxy = strategies.get(code, {}).get("signal_proxy", code)
+        strat_info = strategies.get(code, {})
+        signal_proxy = strat_info.get("signal_proxy", info.get("signal_proxy", code))
         
         df_exec = yf.download(code, start=start_str, interval="1d", progress=False, auto_adjust=False)
         if code == signal_proxy:
@@ -40,11 +41,46 @@ def fetch_historical_data(etfs: dict, strategies: dict) -> dict:
         if isinstance(df_sig.columns, pd.MultiIndex):
             df_sig = df_sig.xs(signal_proxy, level=1, axis=1) if signal_proxy in df_sig.columns.levels[1] else df_sig.droplevel(1, axis=1)
 
-        price = df_exec["Adj Close"] if "Adj Close" in df_exec.columns else df_exec["Close"]
-        merged = pd.DataFrame({"Price": price, "Signal_Volume": df_sig["Volume"]}).dropna()
+        # Backfill si df_exec a une historique plus courte que le proxy
+        if code != signal_proxy and len(df_exec) < (len(df_sig) * 0.75):
+            first_exec_date = df_exec.index[0]
+            exec_p = df_exec["Adj Close"] if "Adj Close" in df_exec.columns else df_exec["Close"]
+            sig_p = df_sig["Adj Close"] if "Adj Close" in df_sig.columns else df_sig["Close"]
+            
+            p_exec_start = float(exec_p.iloc[0])
+            p_sig_start = float(sig_p.loc[:first_exec_date].iloc[-1])
+            ratio = p_exec_start / p_sig_start
+            
+            prior_sig = df_sig.loc[:first_exec_date].iloc[:-1].copy()
+            if not prior_sig.empty:
+                prior_p = (prior_sig["Adj Close"] if "Adj Close" in prior_sig.columns else prior_sig["Close"]) * ratio
+                prior_df = pd.DataFrame({"Price": prior_p, "Signal_Volume": prior_sig["Volume"]})
+                
+                sig_vol_aligned = df_sig["Volume"].reindex(df_exec.index).ffill().bfill().fillna(0)
+                exec_df = pd.DataFrame({"Price": exec_p, "Signal_Volume": sig_vol_aligned})
+                merged = pd.concat([prior_df, exec_df]).sort_index()
+                merged = merged[~merged.index.duplicated(keep='first')]
+            else:
+                price = df_exec["Adj Close"] if "Adj Close" in df_exec.columns else df_exec["Close"]
+                sig_vol = df_sig["Volume"].reindex(df_exec.index).ffill().bfill().fillna(0)
+                merged = pd.DataFrame({"Price": price, "Signal_Volume": sig_vol})
+        else:
+            price = df_exec["Adj Close"] if "Adj Close" in df_exec.columns else df_exec["Close"]
+            sig_vol = df_sig["Volume"].reindex(df_exec.index).ffill().bfill().fillna(0)
+            merged = pd.DataFrame({"Price": price, "Signal_Volume": sig_vol})
+            
         merged["Pct_Change"] = merged["Price"].pct_change(fill_method=None).fillna(0)
+        raw_data[code] = merged
+
+    if not raw_data:
+        return {}
         
-        master_data[code] = merged
+    all_dates = sorted(list(set().union(*[df_m.index for df_m in raw_data.values()])))
+    master_data = {}
+    for code, df_m in raw_data.items():
+        reindexed = df_m.reindex(all_dates).ffill().bfill()
+        reindexed["Pct_Change"] = reindexed["Price"].pct_change(fill_method=None).fillna(0)
+        master_data[code] = reindexed
 
     return master_data
 
@@ -82,7 +118,9 @@ def run_backtest(period: str):
         "1m": 22,
         "3m": 65,
         "6m": 130,
-        "1y": 252
+        "1y": 252,
+        "3y": 756,
+        "5y": 1260
     }
     num_days = period_days_map.get(period, 22)
 
@@ -97,10 +135,12 @@ def run_backtest(period: str):
     print(f"📄 Les résultats détaillés seront enregistrés dans : {log_file}")
     print("⏳ Traitement en cours...")
     
+    global_cfg = load_json(GLOBAL_FILE, default={})
     etf_cfg = load_json(ETF_FILE, default={})
     strat_cfg = load_json(STRATEGIES_FILE, default={})
     etfs = etf_cfg.get("etfs", {})
     strategies = strat_cfg.get("strategies", {})
+    INITIAL_CAPITAL = float(global_cfg.get("initial_total_capital", 10000.0))
 
     master_data = fetch_historical_data(etfs, strategies)
     if not master_data:
@@ -124,23 +164,28 @@ def run_backtest(period: str):
         print(f"Généré le : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         print("=" * 60)
 
-        INITIAL_CAPITAL = 10000.0
-        cash_per_etf = INITIAL_CAPITAL / len(etfs)
-        
         # ----------------------------------------------------
-        # CALCUL DU BENCHMARK PASSIF (BUY & HOLD)
+        # CALCUL DU BENCHMARK PASSIF (BUY & HOLD SELON CONFIGURATION)
         # ----------------------------------------------------
         first_date = backtest_dates[0]
         last_date = backtest_dates[-1]
         
         benchmark_etf = {}
         benchmark_leftover_cash = 0.0
-        for code in etfs:
+        allocated_cash_per_etf = {}
+
+        for code, info in etfs.items():
+            weight = info.get("target_weight", 1.0 / len(etfs))
+            alloc_cash = round(INITIAL_CAPITAL * weight, 2)
+            allocated_cash_per_etf[code] = alloc_cash
+
             start_price = float(master_data[code].loc[:first_date]["Price"].iloc[-1])
-            shares = int(cash_per_etf / start_price)
+            shares = int(alloc_cash / start_price)
             cost = shares * start_price
-            leftover = cash_per_etf - cost
+            leftover = alloc_cash - cost
             benchmark_etf[code] = {
+                "weight": weight,
+                "alloc_cash": alloc_cash,
                 "start_price": start_price,
                 "shares": shares,
                 "leftover": leftover
@@ -167,10 +212,11 @@ def run_backtest(period: str):
             "etfs": {}
         }
         
-        for code in etfs:
+        for code, info in etfs.items():
+            alloc_cash = allocated_cash_per_etf[code]
             virtual_state["etfs"][code] = {
                 "shares_held": 0,
-                "cash_allocated": cash_per_etf,
+                "cash_allocated": alloc_cash,
                 "pru": 0.0,
                 "buy_stage": 0,
                 "days_in_cash": 0,
@@ -178,10 +224,15 @@ def run_backtest(period: str):
                 "daily_pnl_pct": 0.0,
                 "unrealized_pnl_eur": 0.0,
                 "unrealized_pnl_pct": 0.0,
-                "current_valuation": cash_per_etf
+                "current_valuation": alloc_cash
             }
 
-        print(f"\n💰 Capital initial : {INITIAL_CAPITAL} €")
+        print(f"\n💰 Capital initial : {INITIAL_CAPITAL:,.2f} €")
+        print("🎯 Allocations cibles (selon configuration) :")
+        for code, info in etfs.items():
+            w = info.get("target_weight", 0.0)
+            c = allocated_cash_per_etf[code]
+            print(f"   • {code:<10} ({info.get('name', code)}) : {w*100:.1f} % -> {c:,.2f} €")
         print("-" * 60)
 
         # BOUCLE TEMPORELLE
@@ -230,41 +281,30 @@ def run_backtest(period: str):
         print(f"Différence (Alpha)     : {alpha_sign}{alpha:.2f} € par rapport au Panier Passif")
         print(f"Cash final non investi : {virtual_state['total_cash']:,.2f} €")
 
-        print("\n" + "=" * 75)
-        print(f"📊 COMPARATIF PAR ETF (Allocation initiale : {cash_per_etf:,.0f} € / ETF)")
-        print("=" * 75)
-        print(f"{'ETF':<10} | {'Stratégie':<18} | {'Passif Buy&Hold':<18} | {'Alpha':<12} | {'Variation Cours':<15}")
-        print("-" * 80)
+        print("\n" + "=" * 85)
+        print("📊 COMPARATIF PAR ETF (Stratégie vs Passif selon allocation cible)")
+        print("=" * 85)
+        print(f"{'ETF':<10} | {'Poids':<6} | {'Alloc. Début':<12} | {'Stratégie':<20} | {'Passif Buy&Hold':<20} | {'Alpha':<11}")
+        print("-" * 85)
         
-        for code in etfs:
+        for code, info in etfs.items():
+            alloc_cash = allocated_cash_per_etf[code]
+            w = info.get("target_weight", 0.0)
             start_p = benchmark_etf[code]["start_price"]
             end_p = benchmark_etf[code]["end_price"]
-            price_change_pct = ((end_p - start_p) / start_p) * 100 if start_p else 0
             
             strat_val = virtual_state["etfs"][code]["current_valuation"]
-            strat_pct = ((strat_val - cash_per_etf) / cash_per_etf) * 100
+            strat_pct = ((strat_val - alloc_cash) / alloc_cash) * 100 if alloc_cash else 0
             
             bench_val = benchmark_etf[code]["final_value"]
-            bench_pct = ((bench_val - cash_per_etf) / cash_per_etf) * 100
+            bench_pct = ((bench_val - alloc_cash) / alloc_cash) * 100 if alloc_cash else 0
             
             diff_alpha = strat_val - bench_val
             diff_sign = "+" if diff_alpha >= 0 else ""
             
-            print(f"{code:<10} | {strat_val:>8.2f} € ({strat_pct:>+6.2f}%) | {bench_val:>8.2f} € ({bench_pct:>+6.2f}%) | {diff_sign}{diff_alpha:>7.2f} €  | {price_change_pct:>+6.2f}% ({start_p:.2f}€ -> {end_p:.2f}€)")
+            print(f"{code:<10} | {w*100:>4.0f}% | {alloc_cash:>9.2f} € | {strat_val:>8.2f} € ({strat_pct:>+6.2f}%) | {bench_val:>8.2f} € ({bench_pct:>+6.2f}%) | {diff_sign}{diff_alpha:>7.2f} €")
 
-        print("\n" + "=" * 75)
-        print(f"💡 SIMULATION : 100% DU CAPITAL ({INITIAL_CAPITAL:,.0f} €) EN PASSIF SUR UN SEUL ETF")
-        print("=" * 75)
-        for code in etfs:
-            start_p = benchmark_etf[code]["start_price"]
-            end_p = benchmark_etf[code]["end_price"]
-            shares_100 = int(INITIAL_CAPITAL / start_p)
-            leftover_100 = INITIAL_CAPITAL - (shares_100 * start_p)
-            val_100 = shares_100 * end_p + leftover_100
-            pnl_100 = val_100 - INITIAL_CAPITAL
-            pct_100 = (pnl_100 / INITIAL_CAPITAL) * 100
-            print(f"   {code:<10} : {val_100:,.2f} € ({pct_100:+.2f} %) | P&L: {pnl_100:+.2f} €")
-        print("-" * 75)
+        print("-" * 85)
         
     # Restauration de la sortie standard
     sys.stdout = original_stdout
@@ -273,20 +313,22 @@ def run_backtest(period: str):
     print(f"  • Moteur Stratégie       : {virtual_state['portfolio_valuation']:,.2f} € ({perf_pct:+.2f} %)")
     print(f"  • Benchmark Passif Panier: {benchmark_final_value:,.2f} € ({bench_perf_pct:+.2f} %)")
     print(f"  • Alpha Global           : {alpha_sign}{alpha:.2f} €")
-    print(f"\n📊 Comparatif par ETF (Stratégie vs Passif avec {cash_per_etf:,.0f} €) :")
-    for code in etfs:
+    print(f"\n📊 Comparatif par ETF (Stratégie vs Passif selon allocation cible) :")
+    for code, info in etfs.items():
+        alloc_cash = allocated_cash_per_etf[code]
+        w = info.get("target_weight", 0.0)
         s_val = virtual_state["etfs"][code]["current_valuation"]
-        s_pct = ((s_val - cash_per_etf) / cash_per_etf) * 100
+        s_pct = ((s_val - alloc_cash) / alloc_cash) * 100 if alloc_cash else 0
         b_val = benchmark_etf[code]["final_value"]
-        b_pct = ((b_val - cash_per_etf) / cash_per_etf) * 100
+        b_pct = ((b_val - alloc_cash) / alloc_cash) * 100 if alloc_cash else 0
         d_alpha = s_val - b_val
         d_sign = "+" if d_alpha >= 0 else ""
-        print(f"  • {code:<10} : Strat {s_val:,.2f} € ({s_pct:+.2f}%) vs Passif {b_val:,.2f} € ({b_pct:+.2f}%) -> Alpha: {d_sign}{d_alpha:.2f} €")
+        print(f"  • {code:<10} ({w*100:0.0f}% - {alloc_cash:,.0f} €) : Strat {s_val:,.2f} € ({s_pct:+.2f}%) vs Passif {b_val:,.2f} € ({b_pct:+.2f}%) -> Alpha: {d_sign}{d_alpha:.2f} €")
     print(f"\n📄 Rapport complet disponible dans : {log_file}")
     
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Moteur de Backtest PEA")
-    parser.add_argument("--period", type=str, default="1m", choices=["1m", "3m", "6m", "1y"], help="Période du backtest (1m, 3m, 6m, 1y)")
+    parser.add_argument("--period", type=str, default="1m", choices=["1m", "3m", "6m", "1y", "3y", "5y"], help="Période du backtest (1m, 3m, 6m, 1y, 3y, 5y)")
     args = parser.parse_args()
     
     run_backtest(args.period)

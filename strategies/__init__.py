@@ -1,10 +1,10 @@
 from typing import Callable
-from strategies import buy_and_hold, walk_forward_volume, hybrid_drawdown
+from strategies import buy_and_hold, walk_forward_volume, momentum_trend_guard
 
 STRATEGY_RUNNERS: dict[str, Callable] = {
     "buy_and_hold": buy_and_hold.optimize,
     "walk_forward_volume_switch": walk_forward_volume.optimize,
-    "hybrid_ath_drawdown_volume_proxy": hybrid_drawdown.optimize,
+    "momentum_trend_guard": momentum_trend_guard.optimize,
 }
 
 

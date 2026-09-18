@@ -13,11 +13,11 @@
     },
     "ETF2.PA": {
       "isin": "FR0000000002",
-      "name": "Sample US Growth Index ETF (Acc)",
-      "category": "Core Croissance",
+      "name": "Sample Emerging Markets ETF (Acc)",
+      "category": "Core Diversification",
       "target_weight": 0.30,
-      "strategy": "hybrid_ath_drawdown_volume_proxy",
-      "signal_proxy": "QQQ"
+      "strategy": "momentum_trend_guard",
+      "signal_proxy": "EEM"
     },
     "ETF3.PA": {
       "isin": "LU0000000003",

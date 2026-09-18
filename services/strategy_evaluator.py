@@ -17,7 +17,6 @@ def evaluate_strategy(strat_type: str, df: pd.DataFrame, etf_state: dict, params
     shares_held = etf_state.get("shares_held", 0)
     cash_avail = etf_state.get("cash_allocated", 0.0)
     buy_stage = etf_state.get("buy_stage", 0)
-    days_in_cash = etf_state.get("days_in_cash", 0)
 
     # Initialisation par défaut : MAINTIEN (HOLD)
     signal = "⚪ MAINTIEN"
@@ -31,7 +30,7 @@ def evaluate_strategy(strat_type: str, df: pd.DataFrame, etf_state: dict, params
         if cash_avail >= last_price:
             shares_to_buy = int(cash_avail / last_price)
             if shares_to_buy > 0:
-                signal = "🟢 ACHAT PASSATIF"
+                signal = "🟢 ACHAT PASSIF"
                 action_type = "BUY"
                 shares_to_trade = shares_to_buy
                 estimated_cost = round(shares_to_buy * last_price, 2)
@@ -81,26 +80,24 @@ def evaluate_strategy(strat_type: str, df: pd.DataFrame, etf_state: dict, params
         else:
             reason = f"Volume ({int(last_vol):,}) dans le tunnel neutre [{best_low:,} - {best_high:,}]."
 
-    # --- 3. STRATÉGIE HYBRIDE (ATH / DRAWDOWN / PROXY) ---
-    # --- 3. STRATÉGIE HYBRIDE DOUBLE RÉGIME (BULL / BEAR AVEC FILTRE DE TENDANCE) ---
-    elif strat_type == "hybrid_ath_drawdown_volume_proxy":
+    # --- 3. STRATÉGIE MOMENTUM TREND-GUARD (ASIE ÉMERGENTE) ---
+    elif strat_type == "momentum_trend_guard":
         trend_window = params.get("trend_sma", 200)
         df["Trend_SMA"] = df["Price"].rolling(window=trend_window, min_periods=30).mean()
         trend_sma = float(df["Trend_SMA"].iloc[-1]) if not pd.isna(df["Trend_SMA"].iloc[-1]) else last_price
         
-        time_stop = params.get("time_stop", 30)
-        bear_cash_target = params.get("bear_cash_target", 0.50)
-        p1, p2, p3 = params.get("paliers", [-0.05, -0.10, -0.15])
+        bear_cash_target = params.get("bear_cash_target", 0.35)
+        p1, p2, p3 = params.get("paliers", [-0.10, -0.15, -0.20])
         
         cur_val = (shares_held * last_price) + cash_avail
         is_bull = (last_price >= trend_sma)
 
         if is_bull:
             # ==========================================
-            # 🟢 RÉGIME BULL : Tendance haussière saine
+            # 🟢 RÉGIME BULL (Cours >= SMA 200) : Plein Momentum
             # ==========================================
             # Règle clé : Ne JAMAIS vendre sur ATH (Let winners run).
-            # Tout cash disponible est réinvesti pour profiter du momentum.
+            # Tout cash disponible (apport mensuel) est réinvesti immédiatement.
             if cash_avail >= last_price:
                 shares_to_buy = int(cash_avail / last_price)
                 if shares_to_buy > 0:
@@ -113,11 +110,11 @@ def evaluate_strategy(strat_type: str, df: pd.DataFrame, etf_state: dict, params
                 signal = "⚪ MAINTIEN BULL"
                 action_type = "HOLD"
                 shares_to_trade = 0
-                reason = f"Régime Bull (Cours {last_price:.2f} € >= SMA {trend_sma:.2f} €). Pleinement investi."
+                reason = f"Régime Bull (Cours {last_price:.2f} € >= SMA {trend_sma:.2f} €). 100% investi."
 
         else:
             # ==========================================
-            # 🔴 RÉGIME BEAR : Tendance baissière / repli
+            # 🔴 RÉGIME BEAR (Cours < SMA 200) : Protection & Paliers DCA
             # ==========================================
             target_cash = cur_val * bear_cash_target
             
@@ -132,7 +129,7 @@ def evaluate_strategy(strat_type: str, df: pd.DataFrame, etf_state: dict, params
                     estimated_cost = round(shares_to_sell * last_price, 2)
                     reason = f"Cassure sous SMA ({last_price:.2f} € < {trend_sma:.2f} €). Sécurisation de {int(bear_cash_target*100)}% de cash."
 
-            # 2. Réinjections par paliers contrariens (DCA sur creux)
+            # 2. Réinjections progressives par paliers contrariens (DCA sur creux)
             elif current_dd <= p3 and buy_stage < 3 and cash_avail >= last_price:
                 shares_to_buy = int(cash_avail / last_price)
                 if shares_to_buy > 0:
@@ -157,14 +154,6 @@ def evaluate_strategy(strat_type: str, df: pd.DataFrame, etf_state: dict, params
                     shares_to_trade = shares_to_buy
                     estimated_cost = round(shares_to_buy * last_price, 2)
                     reason = f"Repli initial en Bear ({current_dd*100:.1f} % <= {p1*100:.1f} %). Injection 33 % cash."
-            elif cash_avail >= last_price and days_in_cash >= time_stop:
-                shares_to_buy = int(cash_avail / last_price)
-                if shares_to_buy > 0:
-                    signal = "🟢 ACHAT REBOND (TIME STOP)"
-                    action_type = "BUY"
-                    shares_to_trade = shares_to_buy
-                    estimated_cost = round(shares_to_buy * last_price, 2)
-                    reason = f"Stabilisation en cash ({days_in_cash}j >= {time_stop}j). Réinjection progressive."
             else:
                 signal = "⚪ MAINTIEN BEAR"
                 action_type = "HOLD"
