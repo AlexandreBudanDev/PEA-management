@@ -2,13 +2,8 @@ from typing import Any, Dict, Tuple, List
 import numpy as np
 import pandas as pd
 import yfinance as yf
+from strategies import PERIODS_MAP
 
-PERIODS_MAP = {
-    "1Y": 1,
-    "2Y": 2,
-    "3Y": 3,
-    "5Y": 5
-}
 TRAIN_WINDOW_MONTHS = 2  # Fenêtre validée sur 2 mois
 
 
@@ -186,8 +181,9 @@ def optimize(
     sharpes = []
     alphas = []
 
-    for label, years in PERIODS_MAP.items():
-        start_dt = end_date - pd.DateOffset(years=years)
+    for label, num_days in PERIODS_MAP.items():
+        sub_df = df_full.iloc[-num_days:] if len(df_full) >= num_days else df_full
+        start_dt = sub_df.index[0]
         s, a = _run_walk_forward_period(df_full, start_dt, end_date, low_range, high_range, initial_capital, risk_free_rate)
         sharpes.append(s)
         alphas.append(a)

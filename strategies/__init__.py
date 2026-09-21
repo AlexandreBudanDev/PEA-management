@@ -1,4 +1,13 @@
 from typing import Callable
+
+# Périodes standards en jours de bourse (trading days)
+PERIODS_MAP: dict[str, int] = {
+    "5Y": 1260,
+    "3Y": 756,
+    "1Y": 252,
+    "6M": 126,
+}
+
 from strategies import buy_and_hold, walk_forward_volume, momentum_trend_guard
 
 STRATEGY_RUNNERS: dict[str, Callable] = {

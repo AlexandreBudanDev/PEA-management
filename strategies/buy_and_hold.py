@@ -2,14 +2,7 @@ from typing import Any, Dict
 import numpy as np
 import pandas as pd
 import yfinance as yf
-
-PERIODS_MAP = {
-    "1Y": 1,
-    "2Y": 2,
-    "3Y": 3,
-    "5Y": 5
-}
-
+from strategies import PERIODS_MAP
 
 def optimize(
     ticker: str,
@@ -29,9 +22,8 @@ def optimize(
     period_details = {}
     sharpes = []
 
-    for label, years in PERIODS_MAP.items():
-        start_dt = end_date - pd.DateOffset(years=years)
-        sub_prices = price_series.loc[start_dt:end_date]
+    for label, num_days in PERIODS_MAP.items():
+        sub_prices = price_series.iloc[-num_days:] if len(price_series) >= num_days else price_series
         if len(sub_prices) < 2:
             continue
 
