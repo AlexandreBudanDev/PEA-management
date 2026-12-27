@@ -33,24 +33,28 @@ Le moteur gère deux poches d'investissement distinctes :
 ```text
 ├── config/
 │   ├── global.example.json      # Modèle de configuration globale (capital, courtier, apport)
-│   ├── etf.example.json         # Modèle de déclaration des actifs et des stratégies
-│   └── strategies.example.json  # Modèle de sortie des hyperparamètres calibrés
-├── data/
-│   ├── state.json               # État persistant du compte (titres détenus, liquidités, valorisation)
-│   └── latest_actions.json      # Journal quotidien des signaux et ordres à exécuter
+│   └── etf.example.json         # Modèle de déclaration des actifs et des stratégies
+├── data/                        # État du portefeuille et ordres du jour (générés, hors Git)
+├── logs/                        # Journaux d'exécution (hors Git)
+├── services/
+│   ├── config_loader.py         # Lecture et écriture atomique des JSON
+│   ├── execution_phases.py      # Les phases du moteur quotidien
+│   ├── market_data.py           # Récupération des cours
+│   ├── portfolio.py             # Calculs de portefeuille
+│   ├── state_manager.py         # Persistance de l'état
+│   └── strategy_evaluator.py    # Évaluation des signaux
 ├── strategies/
-│   ├── __init__.py              # Registre fonctionnel des stratégies disponibles
-│   ├── buy_and_hold.py          # Module d'investissement passif Buy & Hold
-│   ├── walk_forward_volume.py   # Module d'optimisation glissante sur volumes
-│   └── hybrid_drawdown.py       # Module d'arbitrage Drawdown / Volume Proxy
-├── jsonutils.py                 # Utilitaires de lecture/écriture atomique sécurisée
-├── optimize_strategies.py       # Script d'optimisation et de calibration des hyperparamètres
-├── pea_daily_engine.py          # Moteur quotidien d'analyse de marché et de signaux
-├── deposit.py                   # Script d'injection des versements périodiques
-├── reset_portfolio.py           # Script de réinitialisation de l'état du portefeuille
-├── Makefile                     # Raccourcis d'automatisation
-├── requirements.txt             # Dépendances Python
-└── README.md                    # Documentation du dépôt
+│   ├── __init__.py              # Registre des stratégies disponibles
+│   ├── buy_and_hold.py          # Investissement passif
+│   ├── momentum_trend_guard.py  # Suivi de tendance (moyennes mobiles 60/200)
+│   └── walk_forward_volume.py   # Optimisation glissante sur volumes
+├── backtest.py                  # Simulation historique et comparaison à un portefeuille passif
+├── optimize_strategies.py       # Calibration des hyperparamètres
+├── pea_daily_engine.py          # Moteur quotidien d'analyse et de signaux
+├── deposit.py                   # Affectation des versements périodiques
+├── reset_portfolio.py           # Réinitialisation du portefeuille
+├── makefile                     # Raccourcis d'automatisation
+└── requirements.txt             # Dépendances Python
 ```
 
 ## ⚙️ Installation & Démarrage Rapide
@@ -82,6 +86,7 @@ cp config/etf.example.json config/etf.json
 | `make strategies` | Calibre l'ensemble des stratégies sur les historiques de marché et met à jour `config/strategies.json`. |
 | `make reset` | Réinitialise `data/state.json` et prépare les ordres d'achat d'initialisation dans `data/latest_actions.json`. |
 | `make daily` | Analyse la dernière clôture de marché, actualise les valorisations et génère les ordres dans `data/latest_actions.json`. |
+| `make backtest period=3y` | Simule les stratégies sur une période passée et les compare à un portefeuille passif. |
 | `make deposit` | Calcule la meilleure affectation du versement périodique pour rééquilibrer le portefeuille en parts entières. |
 
 ---
